@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>上联拥塞 · 尾丢 vs ECN 对照</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+</head>
+<body>
+<div class="shell">
+
+  <header class="top">
+    <div>
+      <h1>上联拥塞 · 尾丢 vs ECN 对照</h1>
+      <p class="lede">
+        一条限速上行出口，两条样例流共用：新设备（支持 ECN）与旧设备（不支持 ECN）。
+        用同一发包计划各跑一轮尾丢与 ECN，对比出队、丢包与速率变化。
+      </p>
+    </div>
+    <span class="badge">本地联调 · 队列仿真</span>
+  </header>
+
+  <div class="layout">
+
+    <!-- ---------------------------------------------------- parameters -->
+    <aside>
+      <div class="card">
+        <h2>出口参数</h2>
+        <p class="hint">调整后重新运行，同一次运行内两轮使用完全相同的发包计划。</p>
+
+        <div class="field">
+          <label for="egress">出口速率 <span class="unit">包 / 秒</span></label>
+          <input id="egress" type="number" min="0.01" max="1000000" step="10" value="1000" />
+          <input id="egressRange" type="range" min="100" max="3000" step="10" value="1000" aria-label="出口速率滑杆" />
+        </div>
+
+        <div class="field">
+          <label for="buffer">缓冲上限 <span class="unit">包</span></label>
+          <input id="buffer" type="number" min="1" max="100000" step="1" value="20" />
+          <input id="bufferRange" type="range" min="2" max="100" step="1" value="20" aria-label="缓冲上限滑杆" />
+        </div>
+
+        <div class="field">
+          <label for="threshold">拥塞门限 <span class="unit">包</span></label>
+          <input id="threshold" type="number" min="1" max="100000" step="1" value="6" />
+          <input id="thresholdRange" type="range" min="1" max="100" step="1" value="6" aria-label="拥塞门限滑杆" />
+        </div>
+
+        <div class="field">
+          <label for="echo">回显时延 <span class="unit">毫秒</span></label>
+          <input id="echo" type="number" min="0" max="10000" step="1" value="25" />
+          <input id="echoRange" type="range" min="0" max="200" step="1" value="25" aria-label="回显时延滑杆" />
+        </div>
+
+        <button id="run" class="primary" type="button">运行两轮对照</button>
+        <div id="error" class="error" role="alert"></div>
+
+        <p class="hint" style="margin:14px 0 0">
+          拥塞门限不能超过缓冲上限；两者均为整数包。
+        </p>
+      </div>
+
+      <div class="card" style="margin-top:16px">
+        <h2>内置样例流</h2>
+        <p class="hint">固定发包计划：初始速率 650 包/秒，各 80 包，确定性逐包抖动。</p>
+        <div class="chips" id="flowChips"></div>
+      </div>
+    </aside>
+
+    <!-- -------------------------------------------------------- results -->
+    <main class="results" id="results">
+      <div class="empty" id="emptyState">尚未运行。设置参数后点击「运行两轮对照」。</div>
+
+      <section id="output" hidden>
+
+        <!-- headline numbers -->
+        <div class="card">
+          <div class="charttitle">
+            <h2 style="font-size:15px;margin:0">两轮总览</h2>
+            <span class="sub" id="runStamp"></span>
+          </div>
+          <p class="hint" id="paramSummary" style="margin-top:2px"></p>
+          <div id="warnings" class="runmeta"></div>
+
+          <div class="timeline" id="timeline"></div>
+
+          <div class="legendline">
+            <span><i style="background:#18212b"></i>拥塞判定时点（队列首达门限）</span>
+            <span><i style="background:#e9a583"></i>尾丢：缓冲区占用</span>
+            <span><i style="background:#71b9c9"></i>ECN：缓冲区占用</span>
+          </div>
+        </div>
+
+        <!-- queue chart -->
+        <div class="card chartwrap">
+          <div class="charttitle">
+            <h3>缓冲区占用（两轮对照）</h3>
+            <span class="sub" id="queueSub"></span>
+          </div>
+          <svg class="chart" id="queueChart" role="img" aria-label="缓冲区占用随时间变化"></svg>
+          <div class="legendline" id="queueLegend"></div>
+        </div>
+
+        <!-- rate chart -->
+        <div class="card chartwrap">
+          <div class="charttitle">
+            <h3>各流发送速率</h3>
+            <span class="sub" id="rateSub"></span>
+          </div>
+          <svg class="chart" id="rateChart" role="img" aria-label="发送端速率随时间变化"></svg>
+          <div class="legendline" id="rateLegend"></div>
+        </div>
+
+        <!-- per-flow table -->
+        <div class="card">
+          <div class="charttitle">
+            <h2 style="font-size:13px;letter-spacing:.04em;margin:0">各流出队 / 丢包 / 速率</h2>
+            <div class="modeTabs" id="modeTabs" role="group" aria-label="切换轮次">
+              <button type="button" data-mode="tail_drop" aria-pressed="false">尾丢</button>
+              <button type="button" data-mode="ecn" aria-pressed="true">ECN</button>
+            </div>
+          </div>
+          <div class="tablewrap">
+            <table id="flowTable"></table>
+          </div>
+          <div class="episodes-head">
+            <h3>拥塞区间与判定明细</h3>
+            <span class="sub muted" id="episodeSub"></span>
+          </div>
+          <div id="episodes"></div>
+        </div>
+
+        <!-- notes -->
+        <div class="card notes">
+          <h2 style="font-size:13px">判定规则</h2>
+          <ul>
+            <li>两条样例流速率相同、发包数相同，逐包间隔带固定随机抖动；两轮共用同一发包计划，可逐包对照。</li>
+            <li><b>尾丢</b>：只在队满时丢弃新到包；不产生任何标记，也不产生回显。</li>
+            <li><b>ECN</b>：队列占用（含即将入队的包）达到拥塞门限时，支持 ECN 的包打标入队；不支持 ECN 的包在门限处丢弃；队满时同样丢弃新到包。</li>
+            <li>只有「打标且送达」的包才产生回显；回显在发送端到达后该流速率减半，同一流两次降速至少间隔一个回显时延。</li>
+          </ul>
+        </div>
+
+      </section>
+    </main>
+  </div>
+</div>
+
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>
